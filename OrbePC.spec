@@ -24,6 +24,10 @@ datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 # Se o arquivo nao estiver aqui, o build segue normal (so cai no aviso
 # em log.txt na primeira execucao, pedindo pra colocar o arquivo do lado
 # do OrbePC.exe manualmente).
+# fontes Barlow Condensed (mesmas da telinha do orbe, licenca OFL)
+if os.path.isdir('fontes'):
+    datas.append(('fontes', 'fontes'))
+
 if os.path.exists('PawnIO_setup.exe'):
     binaries.append(('PawnIO_setup.exe', '.'))
 

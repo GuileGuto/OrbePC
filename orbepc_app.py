@@ -134,7 +134,7 @@ import atualizacao_engine
 # versao deste app -- comparada com a tag da release mais recente no
 # GitHub (ver atualizacao_engine.py) pra avisar quando tiver uma nova.
 # Suba isso a cada release publicada no repositorio.
-APP_VERSAO = "1.5.0"
+APP_VERSAO = "1.7.0"
 
 # de quanto em quanto tempo o app re-confere se tem versao nova do app/
 # firmware no GitHub Releases, enquanto fica aberto (ver verificar_atualizacoes()
@@ -1113,20 +1113,69 @@ def thread_monitoramento(parar_evento):
 # de navegacao, cards arredondados, switch/slider modernos e uma pre-
 # visualizacao ao vivo do proprio display redondo dentro da janela.
 # ---------------------------------------------------------------------
-COR_FUNDO = "#161616"
-COR_SIDEBAR = "#1b1b1b"
-COR_FUNDO_CARD = "#1e1e1e"
-COR_TEXTO = "#e8e8e8"
-COR_TEXTO_MUTED = "#9a9a9a"
+# Identidade visual igual a da telinha do orbe (firmware 3.x): fundo preto
+# puro, texto #EDEDED, rotulos #7C7C7C, trilho #1C1C1C e cor SO' com
+# significado (verde normal, amarelo atencao, vermelho critico, azul frio).
+# O laranja fica reservado pra marca OrbePC e pra acao principal.
+COR_FUNDO = "#000000"
+COR_SIDEBAR = "#080808"
+COR_FUNDO_CARD = "#0E0E0E"
+COR_TEXTO = "#EDEDED"
+COR_TEXTO_MUTED = "#7C7C7C"
 COR_ACCENT = "#ff7a1a"
 COR_ACCENT_HOVER = "#e56a10"
-COR_ACCENT_BG = "#2a2118"    # fundo do item selecionado na sidebar
-COR_HOVER_NAV = "#242424"
-COR_BORDA = "#2c2c2c"
-COR_VERDE = "#1d9e75"
-COR_AGUARDANDO = "#d85a30"
-COR_VERMELHO = "#ff2828"  # mesmo vermelho do alerta de RAM no firmware (255,40,40)
-FONTE = "Segoe UI"
+COR_ACCENT_BG = "#1F160E"    # fundo do item selecionado na sidebar
+COR_HOVER_NAV = "#141414"
+COR_BORDA = "#1C1C1C"
+COR_VERDE = "#2EC27E"
+COR_AVISO = "#F5A524"
+COR_AGUARDANDO = COR_AVISO
+COR_VERMELHO = "#E5484D"
+COR_AZUL = "#3B9EFF"
+COR_CAMPO = "#141414"        # fundo de menus/campos
+COR_CAMPO_BTN = "#1C1C1C"
+
+
+def _carregar_fontes_barlow():
+    """Registra (so' pra este processo) as fontes Barlow Condensed que vao
+    junto do app (pasta fontes/, licenca OFL) -- as mesmas da telinha."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    pastas = []
+    if getattr(sys, "frozen", False):
+        pastas.append(getattr(sys, "_MEIPASS", ""))
+        pastas.append(os.path.dirname(sys.executable))
+    pastas.append(os.path.dirname(os.path.abspath(__file__)))
+    ok = 0
+    for nome in ("BarlowCondensed-Medium.ttf", "BarlowCondensed-SemiBold.ttf"):
+        for pasta in pastas:
+            if not pasta:
+                continue
+            c = os.path.join(pasta, "fontes", nome)
+            if os.path.exists(c):
+                try:
+                    if ctypes.windll.gdi32.AddFontResourceExW(c, 0x10, 0):  # FR_PRIVATE
+                        ok += 1
+                except Exception:
+                    pass
+                break
+    return ok == 2
+
+
+_BARLOW_OK = _carregar_fontes_barlow()
+FONTE = "Barlow Condensed Medium" if _BARLOW_OK else "Segoe UI"
+FONTE_NEGRITO = "Barlow Condensed SemiBold" if _BARLOW_OK else "Segoe UI"
+FATOR_FONTE = 1.2 if _BARLOW_OK else 1.0  # a Condensed e' mais estreita/baixa
+
+
+def fonte(tamanho, peso="normal"):
+    """Fonte do app no tamanho "de Segoe UI" que o codigo ja usava --
+    compensa a Barlow Condensed ser menor no mesmo numero."""
+    t = max(int(round(tamanho * FATOR_FONTE)), 8)
+    if peso == "bold":
+        return (FONTE_NEGRITO, t) if _BARLOW_OK else (FONTE, t, "bold")
+    return (FONTE, t)
 
 
 _janela_config = None  # referencia da janela aberta -- garante janela unica
@@ -1185,7 +1234,6 @@ def abrir_janela_configuracoes(master):
     conteudo.pack(side="left", fill="both", expand=True)
 
     # -------------------- Métricas (cores + preview ao vivo) --------------------
-    swatches = {}  # chave_config -> widgets do card de cor (pra atualizar apos escolher)
     preview = {}   # itens do canvas da pre-visualizacao (atualizados a cada 1s)
 
     def montar_aba_metricas(parent):
@@ -1194,166 +1242,193 @@ def abrir_janela_configuracoes(master):
         esq = ctk.CTkFrame(f, fg_color="transparent")
         esq.pack(side="left", fill="both", expand=True, padx=(20, 10), pady=18)
 
-        ctk.CTkLabel(esq, text="Cores dos anéis", font=(FONTE, 15, "bold"),
+        ctk.CTkLabel(esq, text="Cores com significado", font=fonte(15, "bold"),
                      text_color=COR_TEXTO, anchor="w").pack(anchor="w", pady=(0, 10))
-        cartao_cor(esq, "CPU", "colorCpu")
-        cartao_cor(esq, "GPU", "colorGpu")
-        ctk.CTkLabel(esq, text="Clique no quadrado colorido pra trocar.\nA mudança aparece no display na próxima\nleitura (e na prévia ao lado).",
-                     font=(FONTE, 10), text_color=COR_TEXTO_MUTED, anchor="w",
+        for cor, titulo, detalhe in (
+                (COR_VERDE, "Normal", "arco abaixo de 75%"),
+                (COR_AVISO, "Atenção", "arco de 75% a 89%"),
+                (COR_VERMELHO, "Crítico", "arco a partir de 90%, ou alerta de RAM")):
+            card = ctk.CTkFrame(esq, fg_color=COR_FUNDO_CARD, corner_radius=10,
+                                border_width=1, border_color=COR_BORDA)
+            card.pack(fill="x", pady=4)
+            ctk.CTkFrame(card, width=14, height=14, corner_radius=7, fg_color=cor).pack(
+                side="left", padx=(14, 10), pady=14)
+            col = ctk.CTkFrame(card, fg_color="transparent")
+            col.pack(side="left", pady=8)
+            ctk.CTkLabel(col, text=titulo, font=fonte(13), text_color=COR_TEXTO,
+                         anchor="w", height=16).pack(anchor="w")
+            ctk.CTkLabel(col, text=detalhe, font=fonte(10), text_color=COR_TEXTO_MUTED,
+                         anchor="w", height=14).pack(anchor="w")
+        ctk.CTkLabel(esq, text="A cor muda sozinha conforme o valor --\nnão há cores decorativas. O layout de cada\ntela se escolhe na aba Telas.",
+                     font=fonte(10), text_color=COR_TEXTO_MUTED, anchor="w",
                      justify="left").pack(anchor="w", pady=(10, 0))
 
-        # ----- brilho da tela -----
-        # SEM SLIDER DE PROPOSITO: o modulo de display usado (GC9A01 redondo,
-        # so' RST/CS/DC/SDA/SCL/GND/VCC) nao expoe pino de backlight -- o
-        # LED fica ligado direto no VCC dentro da propria placinha da tela,
-        # sem trilha externa que de pra interceptar. Confirmado via log:
-        # o firmware recebe BRIGHT= e chama ledcWrite() certinho (linha
-        # "DBG:brilho mudou X->Y"), mas nao ha efeito fisico nenhum porque
-        # o pino nao esta de fato conectado ao backlight. O protocolo
-        # (BRIGHT= no montar_linha/montar_linha_pagina, config "brilhoPct")
-        # e o firmware (ledcAttach/ledcWrite em TFT_BL) continuam prontos e
-        # documentados -- se um dia trocar pra um modulo com pino BLK/LED
-        # exposto, so' add o slider de volta aqui, sem mexer no resto.
+        # (sem slider de brilho: o modulo GC9A01 usado nao expoe pino de
+        # backlight -- ver historico do firmware 2.x)
 
         dir_ = ctk.CTkFrame(f, fg_color="transparent")
         dir_.pack(side="right", padx=(0, 20), pady=14)
-        ctk.CTkLabel(dir_, text="Pré-visualização ao vivo", font=(FONTE, 11),
+        ctk.CTkLabel(dir_, text="Pré-visualização ao vivo (tela Principal)", font=fonte(11),
                      text_color=COR_TEXTO_MUTED).pack(pady=(0, 4))
         montar_preview(dir_)
         return f
 
-    def cartao_cor(parent, rotulo, chave_config):
-        card = ctk.CTkFrame(parent, fg_color=COR_FUNDO_CARD, corner_radius=10,
-                            border_width=1, border_color=COR_BORDA)
-        card.pack(fill="x", pady=5)
+    # ---- prévia: replica da tela do orbe (mesma geometria do ui.cpp do
+    # firmware 3.x, escala 0.85 -> 204x204, centro 102) -- layout C (arco +
+    # duas colunas) ou B (um valor grande), conforme a tela Principal.
+    ESC = 0.85
+    D_TEXTO, D_ROTULO, D_TRILHO = "#EDEDED", "#7C7C7C", "#1C1C1C"
 
-        hexcolor = f"#{config.get(chave_config)}"
-        sw = ctk.CTkButton(card, text="", width=28, height=28, corner_radius=8,
-                           fg_color=hexcolor, hover_color=hexcolor, border_width=0,
-                           command=lambda: escolher_cor(rotulo, chave_config))
-        sw.pack(side="left", padx=12, pady=12)
-
-        col = ctk.CTkFrame(card, fg_color="transparent")
-        col.pack(side="left", pady=8)
-        ctk.CTkLabel(col, text=rotulo, font=(FONTE, 13), text_color=COR_TEXTO,
-                     anchor="w", height=16).pack(anchor="w")
-        lbl_hex = ctk.CTkLabel(col, text=hexcolor.upper(), font=(FONTE, 10),
-                               text_color=COR_TEXTO_MUTED, anchor="w", height=14)
-        lbl_hex.pack(anchor="w")
-
-        swatches[chave_config] = (sw, lbl_hex)
-
-    def escolher_cor(rotulo, chave_config):
-        atual = f"#{config.get(chave_config)}"
-        cor = colorchooser.askcolor(color=atual, title=f"Cor da {rotulo}", parent=janela)
-        if cor and cor[1]:
-            novo_hex = cor[1].lstrip("#").upper()
-            config.set(chave_config, novo_hex)
-            sw, lbl_hex = swatches[chave_config]
-            sw.configure(fg_color=f"#{novo_hex}", hover_color=f"#{novo_hex}")
-            lbl_hex.configure(text=f"#{novo_hex}")
-
-    # clone fiel da telinha, em escala 0.85 do display real (240x240 ->
-    # 204x204, centro 120 -> 102): mesmos aneis (CPU r114/w8 fora, GPU
-    # r94/w7 dentro, 270 graus com vao embaixo), escala 0/50/100 com
-    # tracinhos, termometros, separador, RAM/VRAM e o "OrbePC" laranja
-    # perto da borda de baixo -- tudo nas MESMAS posicoes do firmware
-    # (multiplicadas por 0.85). tk.Canvas puro, "tela" redonda desenhada.
     def montar_preview(parent):
-        import math
-        # canvas com o fundo da janela e um circulo preto desenhado em
-        # cima -- assim a "tela" fica redonda, imitando o display de 1,28"
-        # (canvas do tk e sempre retangular, entao o circulo e desenhado)
         cv = tk.Canvas(parent, width=204, height=204, bg=COR_FUNDO,
                        highlightthickness=0, bd=0)
         cv.pack()
-        cv.create_oval(1, 1, 203, 203, fill="#000000", outline=COR_BORDA)
-
-        # escala estatica (tracinhos em 135/270/405 graus + numeros), igual
-        # desenharMarcaEscala() do firmware. As formulas de seno/cosseno
-        # valem direto aqui: coordenadas de pixel tambem tem y pra baixo
-        for ang in (135.0, 270.0, 405.0):
-            rad = math.radians(ang)
-            cv.create_line(102 + 97 * math.cos(rad), 102 + 97 * math.sin(rad),
-                           102 + 100 * math.cos(rad), 102 + 100 * math.sin(rad),
-                           fill="#6e6e6e")
-        cv.create_text(31, 165, text="0", fill="#6e6e6e", font=("Consolas", 7))
-        cv.create_text(102, 14, text="50", fill="#6e6e6e", font=("Consolas", 7))
-        cv.create_text(167, 165, text="100", fill="#6e6e6e", font=("Consolas", 7))
-
-        # aneis de carga SEM trilho de fundo -- no display real o fundo e
-        # preto e o anel cresce "do nada", entao aqui e igual.
-        # nota de coordenadas dos arcos: no tk, angulo 0 = 3h e sentido
-        # anti-horario (y pra cima) -- start=225 com extent negativo
-        # reproduz o gauge do firmware (135 a 405 graus com y pra baixo):
-        # comeca embaixo-esquerda, sobe pelo topo, termina embaixo-direita
-        preview["arco_cpu"] = cv.create_arc(5, 5, 199, 199, start=225, extent=-1,
-                                            style="arc", width=7, outline="#00DC00",
-                                            state="hidden")
-        preview["arco_gpu"] = cv.create_arc(22, 22, 182, 182, start=225, extent=-1,
-                                            style="arc", width=6, outline="#0090FF",
-                                            state="hidden")
-
-        fonte_g = ("Consolas", 11, "bold")
-        # termometros (haste + bulbo) na frente das linhas de temperatura
-        preview["term_cpu"] = (cv.create_rectangle(56, 59, 59, 68, fill="#00DC00", outline=""),
-                               cv.create_oval(54, 66, 61, 73, fill="#00DC00", outline=""))
-        preview["term_gpu"] = (cv.create_rectangle(56, 81, 59, 90, fill="#0090FF", outline=""),
-                               cv.create_oval(54, 88, 61, 95, fill="#0090FF", outline=""))
-        preview["txt_cpu"] = cv.create_text(107, 65, text="CPU  --", fill="#00DC00", font=fonte_g)
-        preview["txt_gpu"] = cv.create_text(107, 87, text="GPU  --", fill="#0090FF", font=fonte_g)
-
-        cv.create_line(64, 99, 140, 99, fill="#323232")  # separador (HLine do firmware)
-
-        preview["txt_ram"] = cv.create_text(102, 114, text="RAM   -- GB", fill="#b4b4b4", font=fonte_g)
-        preview["txt_vram"] = cv.create_text(102, 133, text="VRAM  -- GB", fill="#0090FF", font=fonte_g)
-        cv.create_text(102, 178, text="OrbePC", fill=COR_ACCENT, font=("Consolas", 12, "bold"))
         preview["canvas"] = cv
+        preview["fontes"] = {}
+
+    def _fonte_px(px, negrito=False):
+        import tkinter.font as tkfont
+        chave = (px, negrito)
+        cache = preview["fontes"]
+        if chave not in cache:
+            fam = FONTE_NEGRITO if negrito else FONTE
+            cache[chave] = tkfont.Font(family=fam, size=-int(round(px * ESC)))
+        return cache[chave]
+
+    def _separar_linha(t):
+        """Mesma regra do separar() do ui.cpp: "CPU  64~C" -> (CPU, 64, °C)."""
+        import re
+        t = t or ""
+        m = re.search(r"-?\d", t)
+        if not m:
+            rot = t.split("--")[0].rstrip(" :")
+            return rot, "--", ""
+        rot = t[:m.start()].rstrip(" :")
+        resto = t[m.start():]
+        mn = re.match(r"-?[\d.]+", resto)
+        num = mn.group(0)
+        uni = resto[mn.end():].strip().replace("~", "°")
+        return rot, num, uni
+
+    def _termometro(cv, x, y, cor):
+        # haste (contorno) + bulbo preenchido, ~10x11 px
+        cv.create_rectangle(x + 3, y, x + 7, y + 8, outline=cor, width=1, tags="dyn")
+        cv.create_oval(x + 1, y + 6, x + 9, y + 14, fill=cor, outline=cor, tags="dyn")
+
+    def _linha_centrada(cv, y, itens, gap):
+        """itens: lista de (texto, fonte, cor, icone_cor|None); o conjunto fica
+        centrado em x=102, igual ao flex-row do LVGL."""
+        larguras = []
+        for texto, fnt, cor, ic in itens:
+            w = fnt.measure(texto) + (13 if ic else 0)
+            larguras.append(w)
+        total = sum(larguras) + gap * (len(itens) - 1)
+        x = 102 - total / 2
+        for (texto, fnt, cor, ic), w in zip(itens, larguras):
+            if ic:
+                _termometro(cv, x, y - 7, ic)
+                cv.create_text(x + 13, y, text=texto, font=fnt, fill=cor, anchor="w", tags="dyn")
+            else:
+                cv.create_text(x, y, text=texto, font=fnt, fill=cor, anchor="w", tags="dyn")
+            x += w + gap
 
     def atualizar_preview(snap):
+        import math
         cv = preview.get("canvas")
         if not cv:
             return
-        det = snap["ultima_deteccao"]
+        cv.delete("all")
+        cv.create_oval(1, 1, 203, 203, fill="#000000", outline=COR_BORDA)
 
-        def valor(chave):
-            return det.get(chave, {}).get("valor")
+        if not snap.get("conectado"):
+            # sem dados: mesmo splash do orbe (logo + arco laranja)
+            cv.create_arc(14, 14, 190, 190, start=225, extent=-50, style="arc",
+                          width=5, outline="#FF7A1A")
+            cv.create_text(102, 102, text="OrbePC", fill="#FF7A1A", font=_fonte_px(32, True))
+            return
 
-        cor_cpu = f"#{config.get('colorCpu')}"
-        cor_gpu = f"#{config.get('colorGpu')}"
+        tela = tela_principal()
+        layout = tela.get("layout") if tela.get("layout") in LAYOUTS_POR_ROTULO.values() else "C"
+        partes = montar_corpo_tela(tela, snap["ultima_deteccao"])
+        dados = {}
+        for par in partes:
+            k, _, v = par.partition("=")
+            dados[k] = v
+        pct = 0.0
+        try:
+            pct = max(0.0, min(100.0, float(dados.get("R1", 0))))
+        except ValueError:
+            pass
+        corarc = COR_VERMELHO if pct >= 90 else (COR_AVISO if pct >= 75 else COR_VERDE)
 
-        for chave_carga, arco, cor in (("cpuLoad", "arco_cpu", cor_cpu),
-                                       ("gpuLoad", "arco_gpu", cor_gpu)):
-            carga = valor(chave_carga)
-            if carga is None or carga <= 0:
-                cv.itemconfigure(preview[arco], state="hidden")
-            else:
-                extent = -270.0 * min(max(carga, 0.0), 100.0) / 100.0
-                cv.itemconfigure(preview[arco], extent=extent, outline=cor, state="normal")
+        # arco de 270 graus com pontas arredondadas
+        r, larg = 92, 14
+        cv.create_arc(102 - r, 102 - r, 102 + r, 102 + r, start=225, extent=-270,
+                      style="arc", width=larg, outline=D_TRILHO)
 
-        for parte in preview["term_cpu"]:
-            cv.itemconfigure(parte, fill=cor_cpu)
-        for parte in preview["term_gpu"]:
-            cv.itemconfigure(parte, fill=cor_gpu)
+        def ponta(ang_tk, cor):
+            x = 102 + r * math.cos(math.radians(ang_tk))
+            y = 102 - r * math.sin(math.radians(ang_tk))
+            cv.create_oval(x - larg / 2, y - larg / 2, x + larg / 2, y + larg / 2,
+                           fill=cor, outline=cor)
 
-        t_cpu = valor("cpuTemp")
-        t_gpu = valor("gpuTemp")
-        ram = valor("ram")
-        vram = valor("vram")
-        ram_pct = valor("ramPct")
+        ponta(225, D_TRILHO)
+        ponta(225 - 270, D_TRILHO)
+        if pct > 0:
+            cv.create_arc(102 - r, 102 - r, 102 + r, 102 + r, start=225,
+                          extent=-270 * pct / 100.0, style="arc", width=larg, outline=corarc)
+            ponta(225, corarc)
+            ponta(225 - 270 * pct / 100.0, corarc)
 
-        # mesmos formatos de texto do firmware (largura fixa, alinhado)
-        cv.itemconfigure(preview["txt_cpu"], fill=cor_cpu,
-                         text=f"CPU {t_cpu:3.0f}°C" if t_cpu is not None else "CPU  --")
-        cv.itemconfigure(preview["txt_gpu"], fill=cor_gpu,
-                         text=f"GPU {t_gpu:3.0f}°C" if t_gpu is not None else "GPU  --")
-        # mesmas regras do firmware: RAM cinza (vermelha acima do limite),
-        # VRAM sempre na cor da GPU
-        acima = ram_pct is not None and ram_pct >= config.get("ramLimitPct", 90.0)
-        cv.itemconfigure(preview["txt_ram"], fill=COR_VERMELHO if acima else "#b4b4b4",
-                         text=f"RAM {ram:4.1f} GB" if ram is not None else "RAM   -- GB")
-        cv.itemconfigure(preview["txt_vram"], fill=cor_gpu,
-                         text=f"VRAM{vram:4.1f} GB" if vram is not None else "VRAM  -- GB")
+        def linha(i):
+            texto = (dados.get(f"L{i + 1}") or "").strip()
+            return (_separar_linha(texto), texto.replace("~", "°"),
+                    dados.get(f"AL{i + 1}") == "1", dados.get(f"IC{i + 1}") == "1")
+
+        def compacto(t):
+            return " ".join(t.split())
+
+        if layout == "B":
+            (rot, num, uni), _, al, ic = linha(0)
+            cv.create_text(102, 102 - 8 * ESC, text=num, font=_fonte_px(80),
+                           fill=COR_VERMELHO if al else D_TEXTO, tags="dyn")
+            sub = (rot + " " + uni).strip()
+            _linha_centrada(cv, 102 + 46 * ESC,
+                            [(sub, _fonte_px(20), COR_VERMELHO if al else D_ROTULO,
+                              (COR_VERMELHO if al else D_ROTULO) if ic else None)], 4)
+            rodape = []
+            for i in (1, 2):
+                _, t, a2, _ic = linha(i)
+                if compacto(t):
+                    rodape.append((compacto(t), _fonte_px(16), COR_VERMELHO if a2 else D_ROTULO, None))
+            _linha_centrada(cv, 102 + 84 * ESC, rodape, 12)
+        else:
+            cv.create_text(102, 102 - 66 * ESC, text=f"{pct:.0f}%", font=_fonte_px(20),
+                           fill=D_ROTULO, tags="dyn")
+            cv.create_line(102, 102 + 2 * ESC - 35 * ESC, 102, 102 + 2 * ESC + 35 * ESC,
+                           fill="#2A2A2A")
+            for col, dx in ((0, -40), (1, 40)):
+                (rot, num, uni), _, al, ic = linha(col)
+                cor_n = COR_VERMELHO if al else D_TEXTO
+                cv.create_text(102 + dx * ESC, 102 - 6 * ESC, text=num, font=_fonte_px(64),
+                               fill=cor_n, tags="dyn")
+                sub = (rot + " " + uni).strip()
+                cor_s = COR_VERMELHO if al else D_ROTULO
+                _linha_centrada_em = 102 + dx * ESC
+                fnt = _fonte_px(16)
+                w = fnt.measure(sub) + (13 if ic else 0)
+                x0 = _linha_centrada_em - w / 2
+                if ic:
+                    _termometro(cv, x0, 102 + 32 * ESC - 7, cor_s)
+                    x0 += 13
+                cv.create_text(x0, 102 + 32 * ESC, text=sub, font=fnt, fill=cor_s,
+                               anchor="w", tags="dyn")
+            rodape = []
+            for i in (2, 3):
+                _, t, a2, _ic = linha(i)
+                if compacto(t):
+                    rodape.append((compacto(t), _fonte_px(16), COR_VERMELHO if a2 else D_ROTULO, None))
+            _linha_centrada(cv, 102 + 82 * ESC, rodape, 12)
 
     # -------------------- Sensores --------------------
     def montar_aba_sensores(parent):
@@ -1361,7 +1436,7 @@ def abrir_janela_configuracoes(master):
         interno = ctk.CTkFrame(f, fg_color="transparent")
         interno.pack(fill="both", expand=True, padx=20, pady=16)
 
-        lbl_resumo = ctk.CTkLabel(interno, text="Detectando…", font=(FONTE, 11),
+        lbl_resumo = ctk.CTkLabel(interno, text="Detectando…", font=fonte(11),
                                   text_color=COR_TEXTO_MUTED, anchor="w")
         lbl_resumo.pack(anchor="w", pady=(0, 6))
 
@@ -1374,7 +1449,7 @@ def abrir_janela_configuracoes(master):
             card.pack(fill="x", pady=3)
 
             texto_atual = info.get("texto") or "não encontrado"
-            ctk.CTkLabel(card, text=rotulo, font=(FONTE, 12), text_color=COR_TEXTO,
+            ctk.CTkLabel(card, text=rotulo, font=fonte(12), text_color=COR_TEXTO,
                          anchor="w", height=16).pack(anchor="w", padx=12, pady=(7, 0))
 
             candidatos = info.get("candidatos", [])
@@ -1387,9 +1462,9 @@ def abrir_janela_configuracoes(master):
                         config.set_override(chave, escolhido["sensor_id"])
 
                 menu = ctk.CTkOptionMenu(card, values=nomes, command=ao_escolher,
-                                         fg_color="#262626", button_color="#303030",
+                                         fg_color=COR_CAMPO, button_color=COR_CAMPO_BTN,
                                          button_hover_color=COR_ACCENT,
-                                         text_color=COR_TEXTO, font=(FONTE, 11),
+                                         text_color=COR_TEXTO, font=fonte(11),
                                          dropdown_fg_color=COR_FUNDO_CARD,
                                          dropdown_text_color=COR_TEXTO,
                                          dropdown_hover_color=COR_ACCENT_BG,
@@ -1398,7 +1473,7 @@ def abrir_janela_configuracoes(master):
                     menu.set(texto_atual)
                 menu.pack(anchor="w", padx=12, pady=(2, 8))
             else:
-                ctk.CTkLabel(card, text=texto_atual, font=(FONTE, 11),
+                ctk.CTkLabel(card, text=texto_atual, font=fonte(11),
                              text_color=COR_TEXTO_MUTED, anchor="w",
                              height=14).pack(anchor="w", padx=12, pady=(0, 7))
 
@@ -1416,7 +1491,7 @@ def abrir_janela_configuracoes(master):
                 log("Erro ao redetectar sensores (aba Sensores):\n" + traceback.format_exc())
                 ctk.CTkLabel(frame_linhas,
                              text=f"Não consegui ler os sensores:\n{type(e).__name__}: {e}\n\nVeja o log completo em Ver log (bandeja).",
-                             font=(FONTE, 11), text_color=COR_TEXTO_MUTED,
+                             font=fonte(11), text_color=COR_TEXTO_MUTED,
                              wraplength=420, justify="left").pack(anchor="w")
                 return
 
@@ -1447,7 +1522,7 @@ def abrir_janela_configuracoes(master):
                     bloco = ctk.CTkFrame(frame_linhas, fg_color="transparent")
                     bloco.pack(fill="x", pady=(6, 0))
                     ctk.CTkLabel(bloco, text=f"⚠ {aviso_pawnio}",
-                                 font=(FONTE, 10), text_color="#e0a030",
+                                 font=fonte(10), text_color=COR_AVISO,
                                  wraplength=430, justify="left").pack(anchor="w")
 
                     def tentar_reinstalar_pawnio():
@@ -1457,7 +1532,7 @@ def abrir_janela_configuracoes(master):
                     ctk.CTkButton(bloco, text="Tentar reinstalar PawnIO",
                                   command=tentar_reinstalar_pawnio,
                                   fg_color="transparent", hover_color=COR_HOVER_NAV,
-                                  text_color=COR_ACCENT, font=(FONTE, 11),
+                                  text_color=COR_ACCENT, font=fonte(11),
                                   border_width=1, border_color=COR_ACCENT,
                                   corner_radius=8, height=28, width=180).pack(anchor="w", pady=(6, 0))
                 else:
@@ -1466,7 +1541,7 @@ def abrir_janela_configuracoes(master):
                                        "com problema (veja Ver log na bandeja), a \"Integridade de "
                                        "Memória\" do Windows (Segurança do Windows → Isolamento de "
                                        "Núcleo) bloqueando o driver, ou o hardware sem suporte."),
-                                 font=(FONTE, 10), text_color="#e0a030",
+                                 font=fonte(10), text_color=COR_AVISO,
                                  wraplength=430, justify="left").pack(anchor="w", pady=(6, 0))
 
         def exportar_sensores():
@@ -1490,11 +1565,11 @@ def abrir_janela_configuracoes(master):
         botoes.pack(fill="x", pady=(8, 0))
         ctk.CTkButton(botoes, text="Redetectar", command=redetectar,
                       fg_color=COR_ACCENT, hover_color=COR_ACCENT_HOVER,
-                      text_color="#1a1a1a", font=(FONTE, 12, "bold"),
+                      text_color="#1a1a1a", font=fonte(12, "bold"),
                       corner_radius=8, height=30, width=110).pack(side="left")
         ctk.CTkButton(botoes, text="Exportar sensores", command=exportar_sensores,
                       fg_color="transparent", hover_color=COR_HOVER_NAV,
-                      text_color=COR_TEXTO_MUTED, font=(FONTE, 11),
+                      text_color=COR_TEXTO_MUTED, font=fonte(11),
                       border_width=1, border_color=COR_BORDA,
                       corner_radius=8, height=30, width=130).pack(side="left", padx=(8, 0))
 
@@ -1507,14 +1582,14 @@ def abrir_janela_configuracoes(master):
         interno = ctk.CTkFrame(f, fg_color="transparent")
         interno.pack(fill="both", expand=True, padx=20, pady=18)
 
-        ctk.CTkLabel(interno, text="Alerta de RAM", font=(FONTE, 15, "bold"),
+        ctk.CTkLabel(interno, text="Alerta de RAM", font=fonte(15, "bold"),
                      text_color=COR_TEXTO, anchor="w").pack(anchor="w", pady=(0, 4))
         ctk.CTkLabel(interno, text="A partir de qual % de uso de RAM o número fica vermelho no display",
-                     font=(FONTE, 11), text_color=COR_TEXTO_MUTED, anchor="w",
+                     font=fonte(11), text_color=COR_TEXTO_MUTED, anchor="w",
                      wraplength=420, justify="left").pack(anchor="w", pady=(0, 14))
 
         valor_inicial = int(config.get("ramLimitPct", 90))
-        lbl_valor = ctk.CTkLabel(interno, text=f"{valor_inicial}%", font=(FONTE, 26, "bold"),
+        lbl_valor = ctk.CTkLabel(interno, text=f"{valor_inicial}%", font=fonte(26, "bold"),
                                  text_color=COR_ACCENT)
         lbl_valor.pack(anchor="w")
 
@@ -1546,7 +1621,7 @@ def abrir_janela_configuracoes(master):
         # ----- aviso de atualizacao disponivel (GitHub Releases) -----
         card_att = ctk.CTkFrame(interno, fg_color=COR_ACCENT_BG, corner_radius=10,
                                 border_width=1, border_color=COR_ACCENT)
-        lbl_att = ctk.CTkLabel(card_att, text="", font=(FONTE, 12),
+        lbl_att = ctk.CTkLabel(card_att, text="", font=fonte(12),
                                text_color=COR_ACCENT, anchor="w")
         lbl_att.pack(side="left", padx=14, pady=10)
 
@@ -1558,7 +1633,7 @@ def abrir_janela_configuracoes(master):
 
         ctk.CTkButton(card_att, text="Baixar", command=abrir_pagina_atualizacao,
                       fg_color=COR_ACCENT, hover_color=COR_ACCENT_HOVER,
-                      text_color="#1a1a1a", font=(FONTE, 11, "bold"),
+                      text_color="#1a1a1a", font=fonte(11, "bold"),
                       corner_radius=8, height=28, width=80).pack(side="right", padx=14)
         # card_att fica escondido ate ter atualizacao (pack so' e' chamado
         # dinamicamente por atualizar_aviso_versao(), la no loop_atualizacao)
@@ -1576,7 +1651,7 @@ def abrir_janela_configuracoes(master):
                 config.set("autostart", ativo)
 
         switch_autostart = ctk.CTkSwitch(interno, text="Iniciar com o Windows",
-                                         command=ao_mudar_autostart, font=(FONTE, 13),
+                                         command=ao_mudar_autostart, font=fonte(13),
                                          text_color=COR_TEXTO, progress_color=COR_ACCENT,
                                          button_color="#dddddd", fg_color=COR_BORDA)
         if autostart_esta_ativo():
@@ -1585,10 +1660,10 @@ def abrir_janela_configuracoes(master):
         atualizacao_ui["ancora"] = switch_autostart  # loop_atualizacao usa isso pra
         # posicionar o aviso de atualizacao no TOPO da aba (antes deste switch)
 
-        ctk.CTkLabel(interno, text="Intervalo entre leituras", font=(FONTE, 11),
+        ctk.CTkLabel(interno, text="Intervalo entre leituras", font=fonte(11),
                      text_color=COR_TEXTO_MUTED, anchor="w").pack(anchor="w")
         lbl_intervalo = ctk.CTkLabel(interno, text=f"{config.get('updateIntervalSec', 1.0):.1f}s",
-                                     font=(FONTE, 20, "bold"), text_color=COR_ACCENT)
+                                     font=fonte(20, "bold"), text_color=COR_ACCENT)
         lbl_intervalo.pack(anchor="w")
 
         def ao_mudar_intervalo(v):
@@ -1605,7 +1680,7 @@ def abrir_janela_configuracoes(master):
 
         # ----- atalho global pra trocar de tela -----
         ctk.CTkLabel(interno, text="Atalho de teclado pra trocar de tela (funciona até dentro de jogos)",
-                     font=(FONTE, 11), text_color=COR_TEXTO_MUTED, anchor="w").pack(anchor="w", pady=(18, 4))
+                     font=fonte(11), text_color=COR_TEXTO_MUTED, anchor="w").pack(anchor="w", pady=(18, 4))
 
         captura = {"bind_id": None}
         # keysyms do tk -> nomes que o registrador entende
@@ -1664,36 +1739,36 @@ def abrir_janela_configuracoes(master):
         linha_atalho.pack(fill="x")
         btn_atalho = ctk.CTkButton(linha_atalho, text=texto_atalho(), command=iniciar_captura,
                                    fg_color=COR_FUNDO_CARD, hover_color=COR_HOVER_NAV,
-                                   text_color=COR_TEXTO, font=(FONTE, 12),
+                                   text_color=COR_TEXTO, font=fonte(12),
                                    border_width=1, border_color=COR_BORDA,
                                    corner_radius=8, height=32, width=220)
         btn_atalho.pack(side="left")
         ctk.CTkButton(linha_atalho, text="Limpar", command=limpar_atalho,
                       fg_color="transparent", hover_color=COR_HOVER_NAV,
-                      text_color=COR_TEXTO_MUTED, font=(FONTE, 11),
+                      text_color=COR_TEXTO_MUTED, font=fonte(11),
                       border_width=1, border_color=COR_BORDA,
                       corner_radius=8, height=32, width=70).pack(side="left", padx=(8, 0))
 
         # ----- clima: cidade (Open-Meteo) -----
         ctk.CTkLabel(interno, text="Clima no display — escolha a cidade (fonte: Open-Meteo, sem cadastro)",
-                     font=(FONTE, 11), text_color=COR_TEXTO_MUTED, anchor="w").pack(anchor="w", pady=(16, 4))
+                     font=fonte(11), text_color=COR_TEXTO_MUTED, anchor="w").pack(anchor="w", pady=(16, 4))
 
         linha_clima = ctk.CTkFrame(interno, fg_color="transparent")
         linha_clima.pack(fill="x")
         entry_cidade = ctk.CTkEntry(linha_clima, placeholder_text="digite a cidade…",
                                     width=200, height=30, fg_color=COR_FUNDO_CARD,
                                     border_color=COR_BORDA, text_color=COR_TEXTO,
-                                    font=(FONTE, 12))
+                                    font=fonte(12))
         entry_cidade.pack(side="left")
 
         cidade_atual = config.get("climaCidade") or "nenhuma cidade definida"
-        lbl_cidade = ctk.CTkLabel(interno, text=f"Atual: {cidade_atual}", font=(FONTE, 10),
+        lbl_cidade = ctk.CTkLabel(interno, text=f"Atual: {cidade_atual}", font=fonte(10),
                                   text_color=COR_TEXTO_MUTED, anchor="w")
 
         menu_resultados = ctk.CTkOptionMenu(interno, values=[""], width=300, height=26,
-                                            fg_color="#262626", button_color="#303030",
+                                            fg_color=COR_CAMPO, button_color=COR_CAMPO_BTN,
                                             button_hover_color=COR_ACCENT, text_color=COR_TEXTO,
-                                            font=(FONTE, 11), dropdown_fg_color=COR_FUNDO_CARD,
+                                            font=fonte(11), dropdown_fg_color=COR_FUNDO_CARD,
                                             dropdown_text_color=COR_TEXTO,
                                             dropdown_hover_color=COR_ACCENT_BG)
         resultados_busca = {"lista": []}
@@ -1730,15 +1805,15 @@ def abrir_janela_configuracoes(master):
 
         ctk.CTkButton(linha_clima, text="Buscar", command=buscar_cidade,
                       fg_color=COR_ACCENT, hover_color=COR_ACCENT_HOVER,
-                      text_color="#1a1a1a", font=(FONTE, 11, "bold"),
+                      text_color="#1a1a1a", font=fonte(11, "bold"),
                       corner_radius=8, height=30, width=70).pack(side="left", padx=(8, 0))
         lbl_cidade.pack(anchor="w", pady=(4, 0))
 
         # ----- backup de configuracoes (exportar/importar) -----
         ctk.CTkLabel(interno, text="Backup de configurações — cores, telas, sensores, alertas etc.",
-                     font=(FONTE, 11), text_color=COR_TEXTO_MUTED, anchor="w").pack(anchor="w", pady=(18, 4))
+                     font=fonte(11), text_color=COR_TEXTO_MUTED, anchor="w").pack(anchor="w", pady=(18, 4))
 
-        lbl_backup = ctk.CTkLabel(interno, text="", font=(FONTE, 10),
+        lbl_backup = ctk.CTkLabel(interno, text="", font=fonte(10),
                                   text_color=COR_TEXTO_MUTED, anchor="w")
 
         def exportar_config():
@@ -1755,7 +1830,7 @@ def abrir_janela_configuracoes(master):
                 lbl_backup.configure(text=f"Exportado em: {caminho}", text_color=COR_TEXTO_MUTED)
             except Exception:
                 log("Erro ao exportar config:\n" + traceback.format_exc())
-                lbl_backup.configure(text="Falha ao exportar — veja Ver log (bandeja).", text_color="#e0a030")
+                lbl_backup.configure(text="Falha ao exportar — veja Ver log (bandeja).", text_color=COR_AVISO)
 
         def importar_config():
             from tkinter import filedialog
@@ -1781,18 +1856,18 @@ def abrir_janela_configuracoes(master):
             except Exception:
                 log("Erro ao importar config:\n" + traceback.format_exc())
                 lbl_backup.configure(text="Falha ao importar — arquivo inválido ou corrompido.",
-                                     text_color="#e0a030")
+                                     text_color=COR_AVISO)
 
         linha_backup = ctk.CTkFrame(interno, fg_color="transparent")
         linha_backup.pack(fill="x")
         ctk.CTkButton(linha_backup, text="Exportar…", command=exportar_config,
                       fg_color=COR_FUNDO_CARD, hover_color=COR_HOVER_NAV,
-                      text_color=COR_TEXTO, font=(FONTE, 12),
+                      text_color=COR_TEXTO, font=fonte(12),
                       border_width=1, border_color=COR_BORDA,
                       corner_radius=8, height=32, width=110).pack(side="left")
         ctk.CTkButton(linha_backup, text="Importar…", command=importar_config,
                       fg_color=COR_FUNDO_CARD, hover_color=COR_HOVER_NAV,
-                      text_color=COR_TEXTO, font=(FONTE, 12),
+                      text_color=COR_TEXTO, font=fonte(12),
                       border_width=1, border_color=COR_BORDA,
                       corner_radius=8, height=32, width=110).pack(side="left", padx=(8, 0))
         lbl_backup.pack(anchor="w", pady=(6, 0))
@@ -1831,7 +1906,7 @@ def abrir_janela_configuracoes(master):
         def rotulo_rotacao(s):
             return "Rotação automática: desligada" if s == 0 else f"Rotação automática: a cada {s}s"
 
-        lbl_rot = ctk.CTkLabel(interno, text=rotulo_rotacao(rot_atual), font=(FONTE, 11),
+        lbl_rot = ctk.CTkLabel(interno, text=rotulo_rotacao(rot_atual), font=fonte(11),
                                text_color=COR_TEXTO_MUTED, anchor="w")
         lbl_rot.pack(anchor="w")
 
@@ -1852,9 +1927,9 @@ def abrir_janela_configuracoes(master):
         barra.pack(fill="x", pady=(0, 6))
 
         seletor = ctk.CTkOptionMenu(barra, values=nomes_telas(),
-                                    fg_color="#262626", button_color="#303030",
+                                    fg_color=COR_CAMPO, button_color=COR_CAMPO_BTN,
                                     button_hover_color=COR_ACCENT, text_color=COR_TEXTO,
-                                    font=(FONTE, 12), dropdown_fg_color=COR_FUNDO_CARD,
+                                    font=fonte(12), dropdown_fg_color=COR_FUNDO_CARD,
                                     dropdown_text_color=COR_TEXTO,
                                     dropdown_hover_color=COR_ACCENT_BG,
                                     width=150, height=28,
@@ -1892,16 +1967,16 @@ def abrir_janela_configuracoes(master):
         def linha_escolha(parent, rotulo, valor_id, mapa_por_rotulo, opcoes, ao_definir):
             linha = ctk.CTkFrame(parent, fg_color="transparent")
             linha.pack(fill="x", pady=2)
-            ctk.CTkLabel(linha, text=rotulo, font=(FONTE, 11), text_color=COR_TEXTO,
+            ctk.CTkLabel(linha, text=rotulo, font=fonte(11), text_color=COR_TEXTO,
                          anchor="w", width=90).pack(side="left")
 
             def ao_escolher(rotulo_escolhido):
                 ao_definir(mapa_por_rotulo.get(rotulo_escolhido))  # None se "— vazio —"
 
             menu = ctk.CTkOptionMenu(linha, values=opcoes, command=ao_escolher,
-                                     fg_color="#262626", button_color="#303030",
+                                     fg_color=COR_CAMPO, button_color=COR_CAMPO_BTN,
                                      button_hover_color=COR_ACCENT, text_color=COR_TEXTO,
-                                     font=(FONTE, 11), dropdown_fg_color=COR_FUNDO_CARD,
+                                     font=fonte(11), dropdown_fg_color=COR_FUNDO_CARD,
                                      dropdown_text_color=COR_TEXTO,
                                      dropdown_hover_color=COR_ACCENT_BG,
                                      width=300, height=26)
@@ -1986,16 +2061,16 @@ def abrir_janela_configuracoes(master):
 
         ctk.CTkButton(barra, text="+ Nova tela", command=adicionar_tela,
                       fg_color=COR_ACCENT, hover_color=COR_ACCENT_HOVER,
-                      text_color="#1a1a1a", font=(FONTE, 11, "bold"),
+                      text_color="#1a1a1a", font=fonte(11, "bold"),
                       corner_radius=8, height=28, width=90).pack(side="left", padx=(8, 0))
         ctk.CTkButton(barra, text="Remover", command=remover_tela,
                       fg_color="transparent", hover_color=COR_HOVER_NAV,
-                      text_color=COR_TEXTO_MUTED, font=(FONTE, 11),
+                      text_color=COR_TEXTO_MUTED, font=fonte(11),
                       border_width=1, border_color=COR_BORDA,
                       corner_radius=8, height=28, width=80).pack(side="left", padx=(6, 0))
         ctk.CTkButton(barra, text="★ Tornar Principal", command=tornar_principal,
                       fg_color="transparent", hover_color=COR_HOVER_NAV,
-                      text_color=COR_TEXTO_MUTED, font=(FONTE, 11),
+                      text_color=COR_TEXTO_MUTED, font=fonte(11),
                       border_width=1, border_color=COR_BORDA,
                       corner_radius=8, height=28, width=140).pack(side="left", padx=(6, 0))
 
@@ -2016,14 +2091,14 @@ def abrir_janela_configuracoes(master):
         interno = ctk.CTkFrame(f, fg_color="transparent")
         interno.pack(fill="both", expand=True, padx=20, pady=18)
 
-        ctk.CTkLabel(interno, text="Firmware do display", font=(FONTE, 15, "bold"),
+        ctk.CTkLabel(interno, text="Firmware do display", font=fonte(15, "bold"),
                      text_color=COR_TEXTO, anchor="w").pack(anchor="w", pady=(0, 10))
 
         card = ctk.CTkFrame(interno, fg_color=COR_FUNDO_CARD, corner_radius=10,
                             border_width=1, border_color=COR_BORDA)
         card.pack(fill="x", pady=(0, 12))
 
-        lbl_instalada = ctk.CTkLabel(card, text="Versão instalada: —", font=(FONTE, 12),
+        lbl_instalada = ctk.CTkLabel(card, text="Versão instalada: —", font=fonte(12),
                                      text_color=COR_TEXTO, anchor="w")
         lbl_instalada.pack(anchor="w", padx=14, pady=(12, 6))
 
@@ -2033,7 +2108,7 @@ def abrir_janela_configuracoes(master):
         # agora (so se sabe isso depois que ele manda DBG:versao=)
         card_fw_att = ctk.CTkFrame(interno, fg_color=COR_ACCENT_BG, corner_radius=10,
                                    border_width=1, border_color=COR_ACCENT)
-        lbl_fw_att = ctk.CTkLabel(card_fw_att, text="", font=(FONTE, 12),
+        lbl_fw_att = ctk.CTkLabel(card_fw_att, text="", font=fonte(12),
                                   text_color=COR_ACCENT, anchor="w")
         lbl_fw_att.pack(side="left", padx=14, pady=10)
 
@@ -2067,7 +2142,7 @@ def abrir_janela_configuracoes(master):
 
         btn_baixar_fw = ctk.CTkButton(card_fw_att, text="Baixar e preparar", command=baixar_e_preparar_firmware,
                                       fg_color=COR_ACCENT, hover_color=COR_ACCENT_HOVER,
-                                      text_color="#1a1a1a", font=(FONTE, 11, "bold"),
+                                      text_color="#1a1a1a", font=fonte(11, "bold"),
                                       corner_radius=8, height=28, width=140)
         btn_baixar_fw.pack(side="right", padx=14)
 
@@ -2083,7 +2158,7 @@ def abrir_janela_configuracoes(master):
         linha_arquivo.pack(fill="x", padx=14, pady=(0, 12))
 
         lbl_arquivo = ctk.CTkLabel(linha_arquivo, text="Nenhum arquivo selecionado",
-                                   font=(FONTE, 11), text_color=COR_TEXTO_MUTED,
+                                   font=fonte(11), text_color=COR_TEXTO_MUTED,
                                    anchor="w")
         lbl_arquivo.pack(side="left", fill="x", expand=True)
 
@@ -2102,7 +2177,7 @@ def abrir_janela_configuracoes(master):
 
         btn_selecionar = ctk.CTkButton(linha_arquivo, text="Selecionar…", command=selecionar_arquivo,
                                        fg_color="transparent", hover_color=COR_HOVER_NAV,
-                                       text_color=COR_TEXTO, font=(FONTE, 11),
+                                       text_color=COR_TEXTO, font=fonte(11),
                                        border_width=1, border_color=COR_BORDA,
                                        corner_radius=8, height=28, width=110)
         btn_selecionar.pack(side="right", padx=(8, 0))
@@ -2177,7 +2252,7 @@ def abrir_janela_configuracoes(master):
         btn_aplicar = ctk.CTkButton(interno, text="Aplicar", command=aplicar_firmware,
                                    state="disabled",
                                    fg_color=COR_ACCENT, hover_color=COR_ACCENT_HOVER,
-                                   text_color="#1a1a1a", font=(FONTE, 12, "bold"),
+                                   text_color="#1a1a1a", font=fonte(12, "bold"),
                                    corner_radius=8, height=32, width=140)
         btn_aplicar.pack(anchor="w")
 
@@ -2185,7 +2260,7 @@ def abrir_janela_configuracoes(master):
         return f
 
     # -------------------- navegacao (sidebar) --------------------
-    ctk.CTkLabel(sidebar, text="OrbePC", font=(FONTE, 15, "bold"),
+    ctk.CTkLabel(sidebar, text="OrbePC", font=fonte(15, "bold"),
                  text_color=COR_ACCENT, anchor="w").pack(anchor="w", padx=18, pady=(14, 10))
 
     paginas = {
@@ -2211,13 +2286,13 @@ def abrir_janela_configuracoes(master):
     for nome in paginas:
         b = ctk.CTkButton(sidebar, text=nome, anchor="w", corner_radius=8,
                           fg_color="transparent", hover_color=COR_HOVER_NAV,
-                          text_color=COR_TEXTO_MUTED, font=(FONTE, 13), height=34,
+                          text_color=COR_TEXTO_MUTED, font=fonte(13), height=34,
                           command=lambda n=nome: mostrar_pagina(n))
         b.pack(fill="x", padx=8, pady=2)
         botoes_nav[nome] = b
 
     # status no pe da sidebar (bolinha colorida + texto)
-    lbl_status = ctk.CTkLabel(sidebar, text="●  …", font=(FONTE, 11),
+    lbl_status = ctk.CTkLabel(sidebar, text="●  …", font=fonte(11),
                               text_color=COR_TEXTO_MUTED, anchor="w")
     lbl_status.pack(side="bottom", fill="x", padx=16, pady=12)
 
