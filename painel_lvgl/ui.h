@@ -10,6 +10,12 @@ typedef struct {
   char texto[24];   // texto pre-formatado pelo app ("CPU  64~C"); '~' = grau
   bool icone;       // IC: termometro
   bool alerta;      // AL: vermelho
+  // campos separados (firmware 3.1+, chaves Ti/Ni/Ui). Quando presentes,
+  // valem no lugar de "adivinhar" rotulo/valor/unidade a partir do texto.
+  bool estruturada;
+  char rot[14];     // Ti: rotulo ("CPU")
+  char num[12];     // Ni: valor grande ("64", "12:05", "SOL")
+  char uni[10];     // Ui: unidade ("~C", "GB", "%")
 } UiLinha;
 
 typedef struct {

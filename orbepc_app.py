@@ -768,7 +768,7 @@ METRICAS_LINHA = {
     "cpuTemp":    ("CPU · temperatura",   lambda v: f"CPU {v:3.0f}~C"),
     "gpuTemp":    ("GPU · temperatura",   lambda v: f"GPU {v:3.0f}~C"),
     "ram":        ("RAM · GB",            lambda v: f"RAM {v:4.1f} GB"),
-    "vram":       ("VRAM · GB",           lambda v: f"VRAM{v:4.1f} GB"),
+    "vram":       ("VRAM · GB",           lambda v: f"VRAM {v:4.1f} GB"),
     "ramPct":     ("RAM · %",             lambda v: f"RAM  {v:3.0f} %"),
     "vramPct":    ("VRAM · %",            lambda v: f"VRAM {v:3.0f} %"),
     "cpuClock":   ("CPU · clock",         lambda v: f"CPU {v:4.0f}MHz"),
@@ -825,6 +825,73 @@ def _valor_metrica_local(metrica_id):
     return None
 
 
+# rotulo / valor / unidade de cada metrica, mandados separados (T/N/U) pro
+# firmware 3.1+ -- assim o display nao precisa "adivinhar" onde comeca o
+# numero (o que quebrava relogio, tempo ligado e condicao do clima).
+# id -> (rotulo, formato do valor, unidade); '~' = simbolo de grau.
+METRICAS_PARTES = {
+    "cpuTemp":        ("CPU",  "{:.0f}", "~C"),
+    "gpuTemp":        ("GPU",  "{:.0f}", "~C"),
+    "ram":            ("RAM",  "{:.1f}", "GB"),
+    "vram":           ("VRAM", "{:.1f}", "GB"),
+    "ramPct":         ("RAM",  "{:.0f}", "%"),
+    "vramPct":        ("VRAM", "{:.0f}", "%"),
+    "cpuClock":       ("CPU",  "{:.0f}", "MHz"),
+    "gpuClock":       ("GPU",  "{:.0f}", "MHz"),
+    "discoTemp":      ("SSD",  "{:.0f}", "~C"),
+    "discoPct":       ("SSD",  "{:.0f}", "%"),
+    "discoAtividade": ("DSK",  "{:.0f}", "%"),
+    "discoRead":      ("LER",  "{:.1f}", "MB"),
+    "discoWrite":     ("GRV",  "{:.1f}", "MB"),
+    "netDown":        ("DW",   "{:.2f}", "MB"),
+    "netUp":          ("UP",   "{:.2f}", "MB"),
+    "fan":            ("FAN",  "{:.0f}", "RPM"),
+}
+
+
+def partes_metrica(metrica_id, valor):
+    """(rotulo, valor, unidade) de uma metrica pra mostrar no display.
+    `valor` e' o numero do sensor (None se nao tem); as metricas locais
+    (hora, tempo ligado, FPS, clima) sao calculadas aqui mesmo. Sem dado,
+    o valor vira "--". Retorna None pra id desconhecido/vazio."""
+    if not metrica_id:
+        return None
+    if metrica_id == "hora":
+        return ("HORA", time.strftime("%H:%M"), "")
+    if metrica_id == "uptime":
+        try:
+            import ctypes
+            ms = ctypes.windll.kernel32.GetTickCount64()
+            h, m = int(ms // 3600000), int(ms % 3600000 // 60000)
+            return ("LIGADO", f"{h}:{m:02d}" if h < 1000 else f"{h}", "h")
+        except Exception:
+            return ("LIGADO", "--", "h")
+    if metrica_id == "fps":
+        v = fps_engine.fps_atual()
+        return ("FPS", f"{v:.0f}" if v is not None else "--", "")
+    if metrica_id in ("climaTemp", "climaCond", "climaUmid"):
+        clima = clima_engine.atual()
+        if metrica_id == "climaTemp":
+            return ("EXT", f"{clima['temp']:.0f}" if clima else "--", "~C")
+        if metrica_id == "climaUmid":
+            ok = clima and clima["umid"] >= 0
+            return ("UMID", f"{clima['umid']:.0f}" if ok else "--", "%")
+        return ("CLIMA", clima["cond"][:11] if clima else "--", "")
+    entrada = METRICAS_PARTES.get(metrica_id)
+    if not entrada:
+        return None
+    rot, fmt, uni = entrada
+    return (rot, fmt.format(valor) if valor is not None else "--", uni)
+
+
+def _firmware_aceita(minimo):
+    """True se o firmware conectado e' >= `minimo` (ex: "3.1.0"). Versao
+    ainda desconhecida conta como False -- manda so o formato antigo ate o
+    display responder o REQVERSAO (o primeiro pacote sai sem os extras)."""
+    v = estado.snapshot().get("versao_firmware")
+    return bool(v) and not atualizacao_engine.eh_mais_nova(minimo, v)
+
+
 def _sanitizar_linha(texto):
     """';' e '=' quebrariam o protocolo serial -- nunca deixa passar."""
     return texto.replace(";", ",").replace("=", ":")
@@ -834,12 +901,14 @@ def tela_principal():
     return telas_todas()[0]
 
 
-def montar_corpo_tela(tela, deteccao):
+def montar_corpo_tela(tela, deteccao, campos=None):
     """R1/R2 (aneis) + L1..L4 (texto) + IC1..4 (icone de termometro) +
     AL1..4 (alerta vermelho, hoje so' pra RAM acima do limite) -- formato
     generico usado por QUALQUER tela (Principal ou personalizada). O
     firmware so' desenha o que chega aqui, sem saber a diferenca entre
     elas."""
+    if campos is None:
+        campos = _firmware_aceita("3.1.0")  # T/N/U so' pro firmware que entende
     layout = tela.get("layout") if tela.get("layout") in LAYOUTS_POR_ROTULO.values() else "C"
     partes = [f"LAY={layout}"]
 
@@ -867,6 +936,11 @@ def montar_corpo_tela(tela, deteccao):
                 if entrada and entrada[1] and val is not None:
                     texto = entrada[1](val)
         partes.append(f"L{i}={_sanitizar_linha(texto)}")
+        if campos and mid:
+            pm = partes_metrica(mid, v(mid))
+            if pm:
+                rot, num, uni = (_sanitizar_linha(x) for x in pm)
+                partes += [f"T{i}={rot}", f"N{i}={num}", f"U{i}={uni}"]
 
         if mid in METRICAS_TEMPERATURA:
             partes.append(f"IC{i}=1")
@@ -889,9 +963,11 @@ def montar_linha_pagina(deteccao, pagina):
 
     partes = [f"PAGE={pagina_efetiva}"] + montar_corpo_tela(tela, deteccao)
 
-    partes.append(f"COLORCPU={config.get('colorCpu')}")
-    partes.append(f"COLORGPU={config.get('colorGpu')}")
-    partes.append(f"BRIGHT={config.get('brilhoPct', 100.0):.0f}")
+    if not _firmware_aceita("3.0.0"):
+        # firmware 2.x ainda usa cor dos aneis/brilho; o 3.x ignora (economiza linha)
+        partes.append(f"COLORCPU={config.get('colorCpu')}")
+        partes.append(f"COLORGPU={config.get('colorGpu')}")
+        partes.append(f"BRIGHT={config.get('brilhoPct', 100.0):.0f}")
     if estado.snapshot().get("versao_firmware") is None:
         # ainda nao sabemos a versao do firmware conectado -- pergunta a
         # cada pacote ate a resposta chegar (ver REQVERSAO no .ino). Para
@@ -1349,7 +1425,7 @@ def abrir_janela_configuracoes(master):
 
         tela = tela_principal()
         layout = tela.get("layout") if tela.get("layout") in LAYOUTS_POR_ROTULO.values() else "C"
-        partes = montar_corpo_tela(tela, snap["ultima_deteccao"])
+        partes = montar_corpo_tela(tela, snap["ultima_deteccao"], campos=True)
         dados = {}
         for par in partes:
             k, _, v = par.partition("=")
@@ -1381,16 +1457,34 @@ def abrir_janela_configuracoes(master):
             ponta(225 - 270 * pct / 100.0, corarc)
 
         def linha(i):
-            texto = (dados.get(f"L{i + 1}") or "").strip()
-            return (_separar_linha(texto), texto.replace("~", "°"),
-                    dados.get(f"AL{i + 1}") == "1", dados.get(f"IC{i + 1}") == "1")
+            n = i + 1
+            texto = (dados.get(f"L{n}") or "").strip()
+            if f"N{n}" in dados:  # mesmos campos T/N/U que o firmware 3.1 usa
+                campos3 = (dados.get(f"T{n}", ""), dados[f"N{n}"] or "--",
+                           dados.get(f"U{n}", "").replace("~", "°"))
+            else:
+                campos3 = _separar_linha(texto)
+            return (campos3, texto.replace("~", "°"),
+                    dados.get(f"AL{n}") == "1", dados.get(f"IC{n}") == "1")
+
+        def fonte_que_cabe(t, tamanhos_num, largura):
+            """mesma regra do ui.cpp: numeros nas fontes numericas (maior
+            que couber), texto (ex.: SOL) nas de rotulo"""
+            import re
+            numerico = bool(re.fullmatch(r"[0-9.:\-]+", t or ""))
+            tamanhos = tamanhos_num if numerico else (32, 20, 16)
+            for px in tamanhos:
+                f = _fonte_px(px, negrito=not numerico and px == 32)
+                if f.measure(t) <= largura * ESC:
+                    return f
+            return _fonte_px(tamanhos[-1], negrito=False)
 
         def compacto(t):
             return " ".join(t.split())
 
         if layout == "B":
             (rot, num, uni), _, al, ic = linha(0)
-            cv.create_text(102, 102 - 8 * ESC, text=num, font=_fonte_px(80),
+            cv.create_text(102, 102 - 8 * ESC, text=num, font=fonte_que_cabe(num, (80, 64, 48, 40), 196),
                            fill=COR_VERMELHO if al else D_TEXTO, tags="dyn")
             sub = (rot + " " + uni).strip()
             _linha_centrada(cv, 102 + 46 * ESC,
@@ -1407,10 +1501,11 @@ def abrir_janela_configuracoes(master):
                            fill=D_ROTULO, tags="dyn")
             cv.create_line(102, 102 + 2 * ESC - 35 * ESC, 102, 102 + 2 * ESC + 35 * ESC,
                            fill="#2A2A2A")
-            for col, dx in ((0, -40), (1, 40)):
+            for col, dx in ((0, -46), (1, 46)):
                 (rot, num, uni), _, al, ic = linha(col)
                 cor_n = COR_VERMELHO if al else D_TEXTO
-                cv.create_text(102 + dx * ESC, 102 - 6 * ESC, text=num, font=_fonte_px(64),
+                cv.create_text(102 + dx * ESC, 102 - 6 * ESC, text=num,
+                               font=fonte_que_cabe(num, (64, 48, 40), 84),
                                fill=cor_n, tags="dyn")
                 sub = (rot + " " + uni).strip()
                 cor_s = COR_VERMELHO if al else D_ROTULO

@@ -55,21 +55,57 @@ def _versao_tupla(v):
     return tuple(partes[:3])
 
 
+def _eh_tag_de_app(tag):
+    """Tag de release do APP: "v1.2.3" ou "1.2.3" -- nada com prefixo
+    (firmware-...), nada sem digito logo no comeco."""
+    t = (tag or "").strip()
+    if t[:1] in ("v", "V"):
+        t = t[1:]
+    return bool(t) and t[0].isdigit()
+
+
+def escolher_release_app(releases, versao_atual):
+    """Dentre a lista de releases da API, devolve {"versao","url"} da
+    release de APP mais nova que `versao_atual`, ou None. Ignora releases
+    de firmware, rascunhos e pre-releases. Separada de verificar() pra
+    poder ser testada sem rede."""
+    melhor = None
+    for rel in releases or []:
+        if rel.get("draft") or rel.get("prerelease"):
+            continue
+        tag = rel.get("tag_name") or ""
+        if not _eh_tag_de_app(tag):
+            continue
+        if melhor is None or _versao_tupla(tag) > _versao_tupla(melhor.get("tag_name")):
+            melhor = rel
+    if melhor is None:
+        return None
+    tag = melhor["tag_name"]
+    if _versao_tupla(tag) <= _versao_tupla(versao_atual):
+        return None
+    url = melhor.get("html_url") or f"https://github.com/{REPO}/releases/tag/{tag}"
+    return {"versao": tag.lstrip("vV"), "url": url}
+
+
 def verificar(versao_atual, timeout=(3, 5)):
     """Retorna {"versao": "1.1.0", "url": "https://github.com/.../releases/tag/v1.1.0"}
-    se a release mais recente do repo for mais nova que `versao_atual`, ou
-    None (sem atualizacao, sem internet, repo sem releases ainda, GitHub
-    fora do ar, etc. -- nunca levanta excecao, so retorna None)."""
+    se houver release de APP mais nova que `versao_atual`, ou None (sem
+    atualizacao, sem internet, GitHub fora do ar etc. -- nunca levanta
+    excecao).
+
+    Usa a LISTA de releases filtrada pela tag, e nao /releases/latest: o
+    "latest" do GitHub e' a release mais recente do repo inteiro, e quando
+    ela era de firmware ("firmware-v3.0.0") a comparacao de versao dava
+    0.0.0 e o aviso de app novo sumia ate sair outra release de app."""
     try:
-        r = requests.get(URL_LATEST, timeout=timeout,
-                          headers={"Accept": "application/vnd.github+json"})
+        r = requests.get(URL_LISTA, timeout=timeout,
+                          headers={"Accept": "application/vnd.github+json"},
+                          params={"per_page": 30})
         r.raise_for_status()
-        dados = r.json()
-        tag = dados.get("tag_name") or ""
-        if not tag or _versao_tupla(tag) <= _versao_tupla(versao_atual):
+        releases = r.json()
+        if not isinstance(releases, list):
             return None
-        url = dados.get("html_url") or f"https://github.com/{REPO}/releases/latest"
-        return {"versao": tag.lstrip("vV"), "url": url}
+        return escolher_release_app(releases, versao_atual)
     except Exception:
         return None
 

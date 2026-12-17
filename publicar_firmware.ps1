@@ -83,6 +83,8 @@ git push origin $tag
 if ([string]::IsNullOrWhiteSpace($Notas)) { $Notas = "Firmware $tag" }
 
 Write-Host "--> Publicando a Release no GitHub..."
-gh release create $tag $Bin --title $tag --notes $Notas
+# --latest=false: o selo "Latest" do GitHub fica sempre numa release do APP
+# (o app tambem ja filtra pela tag, ver atualizacao_engine.verificar())
+gh release create $tag $Bin --title $tag --notes $Notas --latest=false
 
 Write-Host "==> Pronto! $tag publicada com $(Split-Path $Bin -Leaf) anexado." -ForegroundColor Green

@@ -11,13 +11,18 @@
                                 B = um arco, um valor grande
     R1=0..100   % do arco
     L1..L4      linhas JA formatadas pelo app ("ROTULO  valor~C"; ~ vira grau)
+    T1..T4      (3.1+) rotulo da linha, ex. "CPU"
+    N1..N4      (3.1+) valor grande, ex. "64", "12:05" ou "SOL"
+    U1..U4      (3.1+) unidade, ex. "~C", "GB", "%"
+                Com N presente, o firmware usa T/N/U em vez de separar o
+                texto de L (que continua indo, pro rodape e compatibilidade).
     IC1..IC4=1  mostra o icone de termometro na linha
     AL1..AL4=1  pinta a linha de vermelho (alerta)
     REQVERSAO=1 o firmware responde "DBG:versao=..."
     COLORCPU / COLORGPU / BRIGHT / R2  aceitos e ignorados (compatibilidade
     com o app antigo; o visual agora usa so' cor com significado)
 
-  O protocolo e' o mesmo da 2.0.0 + a chave LAY (opcional: sem ela, layout C).
+  O protocolo e' o mesmo da 2.0.0 + LAY (3.0) + T/N/U (3.1), todos opcionais.
 
   BIBLIOTECAS (Library Manager da Arduino IDE):
     - lvgl            versao 8.3.11  (NAO a 9.x)
@@ -32,7 +37,7 @@
   e rode publicar_firmware.ps1 (ver comentarios la').
 */
 
-#define FIRMWARE_VERSAO "3.0.0"
+#define FIRMWARE_VERSAO "3.1.0"
 
 #define LGFX_USE_V1
 #include <LovyanGFX.hpp>
@@ -123,6 +128,8 @@ static void limparPagina() {
     pagina.l[i].texto[0] = 0;
     pagina.l[i].icone = false;
     pagina.l[i].alerta = false;
+    pagina.l[i].estruturada = false;
+    pagina.l[i].rot[0] = pagina.l[i].num[0] = pagina.l[i].uni[0] = 0;
   }
 }
 
@@ -190,8 +197,8 @@ void lerSerial() {
       return;
     } else if (c != '\r') {
       bufferSerial += c;
-      if (bufferSerial.length() > 300) {  // '\n' perdido no USB: descarta
-        Serial.println("DBG:linha passou de 300 chars -- descartada");
+      if (bufferSerial.length() > 512) {  // '\n' perdido no USB: descarta
+        Serial.println("DBG:linha passou de 512 chars -- descartada");
         bufferSerial = "";
       }
     }
@@ -210,6 +217,10 @@ void processarLinha(String linha) {
   bool alertaPacote[UI_LINHAS] = {false, false, false, false};
   char textoPacote[UI_LINHAS][24];
   bool temTexto[UI_LINHAS] = {false, false, false, false};
+  char rotPacote[UI_LINHAS][14], numPacote[UI_LINHAS][12], uniPacote[UI_LINHAS][10];
+  bool temRot[UI_LINHAS] = {false, false, false, false};
+  bool temNum[UI_LINHAS] = {false, false, false, false};
+  bool temUni[UI_LINHAS] = {false, false, false, false};
 
   int inicio = 0;
   while (inicio < (int)linha.length()) {
@@ -228,6 +239,23 @@ void processarLinha(String linha) {
         textoPacote[idx][sizeof textoPacote[idx] - 1] = 0;
         temTexto[idx] = true;
         if (valorStr.length() > 0) conteudoNoPacote = true;
+      } else if (chave.length() == 2 && (chave.charAt(0) == 'T' || chave.charAt(0) == 'N' || chave.charAt(0) == 'U')
+                 && chave.charAt(1) >= '1' && chave.charAt(1) <= '4') {
+        int idx = chave.charAt(1) - '1';
+        valorStr.trim();
+        if (chave.charAt(0) == 'T') {
+          strncpy(rotPacote[idx], valorStr.c_str(), sizeof rotPacote[idx] - 1);
+          rotPacote[idx][sizeof rotPacote[idx] - 1] = 0;
+          temRot[idx] = true;
+        } else if (chave.charAt(0) == 'N') {
+          strncpy(numPacote[idx], valorStr.c_str(), sizeof numPacote[idx] - 1);
+          numPacote[idx][sizeof numPacote[idx] - 1] = 0;
+          temNum[idx] = true;
+        } else {
+          strncpy(uniPacote[idx], valorStr.c_str(), sizeof uniPacote[idx] - 1);
+          uniPacote[idx][sizeof uniPacote[idx] - 1] = 0;
+          temUni[idx] = true;
+        }
       } else if (chave.length() == 3 && chave.charAt(0) == 'I' && chave.charAt(1) == 'C'
                  && chave.charAt(2) >= '1' && chave.charAt(2) <= '4') {
         iconePacote[chave.charAt(2) - '1'] = (valorStr.toInt() != 0);
@@ -267,6 +295,16 @@ void processarLinha(String linha) {
     if (temTexto[i]) {
       strncpy(pagina.l[i].texto, textoPacote[i], sizeof pagina.l[i].texto - 1);
       pagina.l[i].texto[sizeof pagina.l[i].texto - 1] = 0;
+    }
+    // campos separados: valem so' se o pacote trouxe N (app 1.8+); sem N,
+    // o firmware volta a separar o texto de L como na 3.0
+    pagina.l[i].estruturada = temNum[i];
+    if (temNum[i]) {
+      strncpy(pagina.l[i].num, numPacote[i], sizeof pagina.l[i].num);
+      if (temRot[i]) strncpy(pagina.l[i].rot, rotPacote[i], sizeof pagina.l[i].rot);
+      else pagina.l[i].rot[0] = 0;
+      if (temUni[i]) strncpy(pagina.l[i].uni, uniPacote[i], sizeof pagina.l[i].uni);
+      else pagina.l[i].uni[0] = 0;
     }
     pagina.l[i].icone = iconePacote[i];   // reafirmado em todo pacote
     pagina.l[i].alerta = alertaPacote[i];

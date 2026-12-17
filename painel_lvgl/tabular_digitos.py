@@ -1,5 +1,5 @@
 import re,sys
-for n in ("fnt_num64","fnt_num80"):
+for n in ("fnt_num80","fnt_num64","fnt_num48","fnt_num40"):
     p=f"fonts/{n}.c"; s=open(p).read()
     m=re.search(r"glyph_dsc\[\] = \{(.*?)\n\};",s,re.S)
     rows=m.group(1).split("\n")

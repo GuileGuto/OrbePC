@@ -7,6 +7,8 @@
 extern "C" {
 LV_FONT_DECLARE(fnt_num80)
 LV_FONT_DECLARE(fnt_num64)
+LV_FONT_DECLARE(fnt_num48)
+LV_FONT_DECLARE(fnt_num40)
 LV_FONT_DECLARE(fnt_lbl20)
 LV_FONT_DECLARE(fnt_lbl16)
 LV_FONT_DECLARE(fnt_lbl32)
@@ -25,7 +27,7 @@ extern const lv_img_dsc_t ico_termometro;
 #define ARCO_LARG   16
 
 // ---- campos de uma linha: "CPU  64~C" -> rotulo "CPU", numero "64", unidade "°C" ----
-typedef struct { char rot[14]; char num[8]; char uni[8]; } Campos;
+typedef struct { char rot[14]; char num[12]; char uni[12]; } Campos;
 
 static void separar(const char *t, Campos &c) {
   c.rot[0] = c.num[0] = c.uni[0] = 0;
@@ -60,6 +62,50 @@ static void separar(const char *t, Campos &c) {
   }
   c.uni[u] = 0;
 }
+
+// copia a unidade trocando '~' pelo simbolo de grau (UTF-8)
+static void copiar_unidade(const char *src, char *dst, size_t cap) {
+  size_t u = 0;
+  for (; *src && u + 3 < cap; src++) {
+    if (*src == '~') { dst[u++] = (char)0xC2; dst[u++] = (char)0xB0; }
+    else dst[u++] = *src;
+  }
+  dst[u] = 0;
+}
+
+// rotulo/valor/unidade de uma linha: campos enviados pelo app (3.1+) ou,
+// sem eles (app antigo), separados a partir do texto da linha
+static void campos_da_linha(const UiLinha &l, Campos &c) {
+  if (!l.estruturada) { separar(l.texto, c); return; }
+  strncpy(c.rot, l.rot, sizeof c.rot - 1); c.rot[sizeof c.rot - 1] = 0;
+  strncpy(c.num, l.num[0] ? l.num : "--", sizeof c.num - 1); c.num[sizeof c.num - 1] = 0;
+  copiar_unidade(l.uni, c.uni, sizeof c.uni);
+}
+
+// ---- escolha de fonte: a maior da lista em que o texto cabe na largura ----
+static bool eh_numerico(const char *s) {
+  if (!*s) return false;
+  for (; *s; s++)
+    if (!((*s >= '0' && *s <= '9') || *s == '.' || *s == '-' || *s == ':')) return false;
+  return true;
+}
+static const lv_font_t *fonte_que_cabe(const char *t, const lv_font_t *const *lista, int n, int largura) {
+  for (int i = 0; i < n; i++) {
+    lv_point_t sz;
+    lv_txt_get_size(&sz, t, lista[i], 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    if (sz.x <= largura) return lista[i];
+  }
+  return lista[n - 1];
+}
+static void set_fonte(lv_obj_t *l, const lv_font_t *f) {
+  if (lv_obj_get_style_text_font(l, LV_PART_MAIN) != f) lv_obj_set_style_text_font(l, f, LV_PART_MAIN);
+}
+// numeros (digitos . - :) usam as fontes numericas; texto (ex.: "SOL") as de rotulo
+static const lv_font_t *const NUM_C[] = {&fnt_num64, &fnt_num48, &fnt_num40};
+static const lv_font_t *const NUM_B[] = {&fnt_num80, &fnt_num64, &fnt_num48, &fnt_num40};
+static const lv_font_t *const TXT_GRANDE[] = {&fnt_lbl32, &fnt_lbl20, &fnt_lbl16};
+#define COL_C_LARG 84   // largura maxima de cada coluna do layout C
+#define VAL_B_LARG 196  // largura maxima do valor grande do layout B
 
 // texto compacto para rodape: "RAM 41%" (sem espacos duplicados, ~ vira grau)
 static void compacto(const char *t, char *out, size_t cap) {
@@ -221,7 +267,7 @@ static void criar_C(void) {
   lv_obj_set_style_bg_opa(tc.div, LV_OPA_COVER, 0);
   lv_obj_align(tc.div, LV_ALIGN_CENTER, 0, 2);
   for (int i = 0; i < 2; i++) {
-    int dx = i == 0 ? -40 : 40;
+    int dx = i == 0 ? -46 : 46;
     tc.num[i] = novo_label(tc.scr, &fnt_num64, COR_TEXTO);
     lv_obj_align(tc.num[i], LV_ALIGN_CENTER, dx, -6);
     tc.sub_row[i] = nova_linha_flex(tc.scr, 3);
@@ -240,7 +286,9 @@ static void aplicar_C(const UiPagina *p) {
   arco_atualizar(tc.arco, p->pct1);
   for (int i = 0; i < 2; i++) {
     const UiLinha &l = p->l[i];
-    Campos c; separar(l.texto, c);
+    Campos c; campos_da_linha(l, c);
+    if (eh_numerico(c.num)) set_fonte(tc.num[i], fonte_que_cabe(c.num, NUM_C, 3, COL_C_LARG));
+    else set_fonte(tc.num[i], fonte_que_cabe(c.num, TXT_GRANDE, 3, COL_C_LARG));
     set_texto(tc.num[i], c.num);
     set_cor_texto(tc.num[i], l.alerta ? COR_CRIT : COR_TEXTO);
     char s[28]; snprintf(s, sizeof s, c.uni[0] ? "%s %s" : "%s", c.rot, c.uni);
@@ -281,7 +329,9 @@ static void criar_B(void) {
 static void aplicar_B(const UiPagina *p) {
   arco_atualizar(tb.arco, p->pct1);
   const UiLinha &l = p->l[0];
-  Campos c; separar(l.texto, c);
+  Campos c; campos_da_linha(l, c);
+  if (eh_numerico(c.num)) set_fonte(tb.num, fonte_que_cabe(c.num, NUM_B, 4, VAL_B_LARG));
+  else set_fonte(tb.num, fonte_que_cabe(c.num, TXT_GRANDE, 3, VAL_B_LARG));
   set_texto(tb.num, c.num);
   set_cor_texto(tb.num, l.alerta ? COR_CRIT : COR_TEXTO);
   char s[28]; snprintf(s, sizeof s, c.uni[0] ? "%s %s" : "%s", c.rot, c.uni);
