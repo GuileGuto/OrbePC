@@ -16,7 +16,10 @@ PRE-REQUISITOS (uma vez so):
     Depois, uma vez so, instala o core e as libs (mesmas do Arduino IDE):
       arduino-cli core update-index
       arduino-cli core install esp32:esp32
-      arduino-cli lib install "Adafruit GFX Library" "Adafruit GC9A01A"
+      arduino-cli lib install "lvgl@8.3.11" "LovyanGFX"
+    (firmware 3.x usa LVGL 8.3 + LovyanGFX; o lv_conf.h da pasta do sketch
+    e' copiado sozinho pra pasta libraries pelo passo de compilacao abaixo.
+    Com -PularBuild, copie voce mesmo: lv_conf.h -> Documentos\Arduino\libraries\)
   Se preferir continuar exportando pelo Arduino IDE manualmente (Sketch >
   Exportar Binario Compilado), pule a compilacao automatica com
   -PularBuild e so' aponta o arquivo com -Bin.
@@ -36,7 +39,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $tag = "firmware-v$Versao"
-$fqbn = "esp32:esp32:esp32c3"
+$fqbn = "esp32:esp32:esp32c3:CDCOnBoot=cdc"  # "USB CDC On Boot: Enabled" (Serial pela USB nativa)
 $pastaSketch = "painel_pc_esp32c3"
 $pastaBuild = Join-Path $pastaSketch "build\esp32.esp32.esp32c3"
 
@@ -50,6 +53,11 @@ Write-Host "--> Atualizando FIRMWARE_VERSAO em $inoPath..."
 
 # 2) compila via arduino-cli (a menos que -PularBuild tenha sido passado)
 if (-not $PularBuild) {
+    # lvgl procura o lv_conf.h na pasta "libraries" (ao lado da pasta lvgl)
+    $dirUsuario = (arduino-cli config get directories.user | Out-String).Trim()
+    $destConf = Join-Path $dirUsuario "libraries\lv_conf.h"
+    Copy-Item (Join-Path $pastaSketch "lv_conf.h") $destConf -Force
+    Write-Host "--> lv_conf.h copiado pra $destConf"
     Write-Host "--> Compilando com arduino-cli..."
     arduino-cli compile --fqbn $fqbn --export-binaries $pastaSketch
     if ($LASTEXITCODE -ne 0) { throw "arduino-cli compile falhou" }

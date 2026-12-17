@@ -701,6 +701,13 @@ atalho_global = AtalhoGlobal(lambda: estado.atualizar(trocar_tela=True))
 MAX_TELAS = 6  # acima disso a rotacao vira carrossel confuso
 
 
+# layouts de tela do firmware 3.x (rotulo na UI -> codigo mandado em LAY=)
+LAYOUTS_POR_ROTULO = {
+    "Arco + duas colunas": "C",
+    "Um valor grande": "B",
+}
+
+
 def _tela_tem_conteudo(tela):
     return bool(tela.get("anel1") or tela.get("anel2") or any(tela.get("linhas") or []))
 
@@ -833,15 +840,16 @@ def montar_corpo_tela(tela, deteccao):
     generico usado por QUALQUER tela (Principal ou personalizada). O
     firmware so' desenha o que chega aqui, sem saber a diferenca entre
     elas."""
-    partes = []
+    layout = tela.get("layout") if tela.get("layout") in LAYOUTS_POR_ROTULO.values() else "C"
+    partes = [f"LAY={layout}"]
 
     def v(mid):
         return deteccao.get(mid, {}).get("valor") if mid else None
 
-    for chave_cfg, tag in (("anel1", "R1"), ("anel2", "R2")):
-        val = v(tela.get(chave_cfg))
-        if val is not None:
-            partes.append(f"{tag}={val:.1f}")
+    # firmware 3.x desenha um arco so' (R1) -- R2 nao e' mais mandado
+    val = v(tela.get("anel1"))
+    if val is not None:
+        partes.append(f"R1={val:.1f}")
 
     ram_pct = v("ramPct")
     limite = config.get("ramLimitPct")
@@ -1927,10 +1935,14 @@ def abrir_janela_configuracoes(master):
                     ts2[idx]["linhas"] = linhas
                 salvar_telas(ts2)
 
-            linha_escolha(area_config, "Anel externo", tela.get("anel1"),
+            # layout (firmware 3.x): C = arco + duas colunas; B = um arco, um valor
+            linha_escolha(area_config, "Layout", tela.get("layout") or "C",
+                          LAYOUTS_POR_ROTULO, list(LAYOUTS_POR_ROTULO.keys()),
+                          lambda v: definir("layout", v or "C"))
+            # o firmware 3.x desenha UM arco por tela (o "anel interno" do
+            # firmware antigo nao existe mais nos layouts C e B)
+            linha_escolha(area_config, "Arco", tela.get("anel1"),
                           anel_por_rotulo, opcoes_anel, lambda v: definir("anel1", v))
-            linha_escolha(area_config, "Anel interno", tela.get("anel2"),
-                          anel_por_rotulo, opcoes_anel, lambda v: definir("anel2", v))
             linhas_atuais = (tela.get("linhas") or [None] * 4)[:4]
             linhas_atuais += [None] * (4 - len(linhas_atuais))
             for n in range(4):
